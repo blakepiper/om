@@ -1,5 +1,4 @@
-/* Compile in nix develop:
-   cc -std=c11 -O2 tests/test_morph.c -lm -o .cache/test-morph
+/* cc -std=c11 -O2 tests/test_morph.c -lm -o .cache/test-morph
    .cache/test-morph
    Exercise continuous trajectories before projection into terminal cells. */
 #define main om_application_main

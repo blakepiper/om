@@ -7,21 +7,32 @@ interpreter, package manager, or external assets at runtime.
 ## Run
 
 ```sh
-cd /home/przvl/om
 ./om
 ```
 
-The launcher enters the flake's Nix development shell, compiles into `.cache/om`
-when necessary, and runs it. Nix downloads the pinned toolchain into its store
-on the first run; it does not install packages into your user or system profile.
-Subsequent launches reuse the toolchain and binary. Internet access is needed
-on the first run if the dependencies are not already cached.
+On any standard Linux system with a C11 compiler (`$CC`, `cc`, `gcc`, or `clang`),
+the POSIX `/bin/sh` launcher compiles `src/om.c` into `.cache/om` when necessary
+and runs it. Subsequent launches reuse `.cache/om` until `src/om.c`, `src/mantra.h`,
+`om`, or the compiler changes. Running `./om` requires only `/bin/sh`, a C11
+compiler, `libc`, and `libm`—no package manager, `make`, external libraries, or
+internet access. You can also symlink `om` into a directory on your `$PATH`.
+
+To build or install `om` with `make`:
+
+```sh
+make
+sudo make install   # installs to /usr/local/bin/om (override with PREFIX=~/.local)
+```
+
+Once installed, run `om` directly (`om --help`, `om --mode river`, etc.) without
+needing the source tree or a compiler at runtime. Use `make uninstall` to remove
+the installed binary.
 
 Use a UTF-8 terminal with a Devanagari-capable font/fallback and Indic shaping.
 The app sends complete words, including vowel marks and the `पद्मे` conjunct,
 rather than breaking them into random codepoints. Font selection and shaping
-are controlled by your terminal, outside the Nix shell. If the script is missing
-or malformed, try `./om --ascii` to check the animation independently.
+are controlled by your terminal. If the script is missing or malformed, try
+`./om --ascii` to check the animation independently.
 
 ## Animation
 
@@ -157,22 +168,34 @@ if your terminal supports it but does not advertise it.
 ## Development
 
 ```sh
-nix develop
-bash scripts/run --help
-# Optional integration tests, using a local Python 3 (stdlib only):
-python3 tests/test_terminal.py
-cc -std=c11 -O2 tests/test_morph.c -lm -o .cache/test-morph
-.cache/test-morph
-cc -std=c11 -O2 tests/test_gather.c -lm -o .cache/test-gather
-.cache/test-gather
-cc -std=c11 -O2 tests/test_colors.c -lm -o .cache/test-colors
-.cache/test-colors
+make
+./om --help
+# Run C checks and PTY integration tests (Python 3 stdlib only):
+make test
+# Or run only the C checks without Python:
+make test-c
 ```
 
-You can also build the standalone package with `nix build` or run it with
-`nix run`. The flake supports Linux and macOS on x86-64 and ARM64; Linux is
-tested here. Updating `flake.lock` changes the toolchain pin. `.cache/` is
-disposable, and deleting it forces recompilation.
+Supported `Makefile` targets are `all` (default, builds `.cache/om`), `run`,
+`install`, `uninstall`, `test`, `test-c`, and `clean`. Standard variables
+(`CC`, `CFLAGS`, `CPPFLAGS`, `LDFLAGS`, `LDLIBS`, `PREFIX`, `DESTDIR`) can be
+overridden on the command line—for example, `make CC=clang`,
+`make install PREFIX="$HOME/.local"`, or `make LDLIBS="-lm -lrt"` on very old
+glibc (< 2.17) where `clock_gettime` lives in `librt`.
+
+Or compile and run manually without `make`:
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Wpedantic src/om.c -lm -o .cache/om
+python3 tests/test_terminal.py
+cc -std=c11 -O2 tests/test_morph.c -lm -o .cache/test-morph && .cache/test-morph
+cc -std=c11 -O2 tests/test_gather.c -lm -o .cache/test-gather && .cache/test-gather
+cc -std=c11 -O2 tests/test_colors.c -lm -o .cache/test-colors && .cache/test-colors
+```
+
+`tests/test_terminal.py` automatically compiles `.cache/om` via `./om --help` if
+needed, or accepts `--binary PATH` to test an installed binary. `.cache/` is
+disposable, and `make clean` (or deleting `.cache/`) forces recompilation.
 
 The integration tests use real pseudo-terminals to check the launcher, script
 output, both color depths, moving word positions, complete frames, motion controls,
@@ -197,9 +220,11 @@ Startup checks cover all motion and curated palette choices, seed reproducibilit
 and preservation of pinned settings.
 
 `src/mantra.h` contains about 14 KB of embedded monochrome outlines, generated
-once by `scripts/generate-mantra.py`. Regenerating that optional asset requires
-Pango, Cairo, and FreeSans Bold; building and running om require none of them.
-The asset includes the full mantra and individual Devanagari and Latin words.
+once by `scripts/generate-mantra.py`. Regenerating that optional asset
+(`python3 scripts/generate-mantra.py`) loads the system Pango and Cairo shared
+libraries (`libcairo`, `libpango-1.0`, `libpangocairo-1.0`) and requires FreeSans
+Bold; building and running `om` require none of them. The asset includes the
+full mantra and individual Devanagari and Latin words.
 
 Possible follow-ups: configurable palettes and session presets. This version
 keeps configuration in CLI flags to keep the implementation and dependencies small.

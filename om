@@ -1,11 +1,68 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/sh
+set -eu
 
-project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-if ! command -v nix >/dev/null 2>&1; then
-  echo 'om: Nix is required. See https://nixos.org/download/' >&2
+self=$0
+if command -v readlink >/dev/null 2>&1; then
+  if resolved=$(readlink -f -- "$self" 2>/dev/null); then
+    self=$resolved
+  fi
+fi
+project_dir=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd)
+cache_dir="$project_dir/.cache"
+bin="$cache_dir/om"
+
+find_compiler() {
+  if [ -n "${CC:-}" ]; then
+    if command -v "$CC" >/dev/null 2>&1; then
+      command -v "$CC"
+      return 0
+    fi
+    printf 'om: C compiler not found: %s\n' "$CC" >&2
+    return 1
+  fi
+  for candidate in cc gcc clang; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      command -v "$candidate"
+      return 0
+    fi
+  done
+  printf 'om: a C compiler (cc, gcc, or clang) is required to build om.\n' >&2
+  return 1
+}
+
+needs_build() {
+  [ ! -x "$bin" ] && return 0
+  [ -n "$(find "$project_dir/src/om.c" "$project_dir/src/mantra.h" "$self" -newer "$bin" 2>/dev/null)" ] && return 0
+  [ ! -f "$cache_dir/compiler" ] && return 0
+  [ "$(cat "$cache_dir/compiler")" != "$1" ]
+}
+
+build_binary() {
+  compiler=$1
+  mkdir -p -- "$cache_dir"
+  build_file=$(mktemp "$cache_dir/om.XXXXXX")
+  compiler_file=$(mktemp "$cache_dir/compiler.XXXXXX")
+  trap 'rm -f -- "$build_file" "$compiler_file"' EXIT
+  "$compiler" -std=c11 -O2 -Wall -Wextra -Wpedantic \
+    "$project_dir/src/om.c" -lm -o "$build_file"
+  printf '%s\n' "$compiler" > "$compiler_file"
+  mv -f -- "$compiler_file" "$cache_dir/compiler"
+  mv -f -- "$build_file" "$bin"
+  trap - EXIT
+}
+
+if [ -n "${CC:-}" ]; then
+  compiler=$(find_compiler)
+  if needs_build "$compiler"; then
+    build_binary "$compiler"
+  fi
+elif compiler=$(find_compiler 2>/dev/null); then
+  if needs_build "$compiler"; then
+    build_binary "$compiler"
+  fi
+elif [ ! -x "$bin" ]; then
+  find_compiler >/dev/null
   exit 1
 fi
 
-exec nix --extra-experimental-features 'nix-command flakes' develop \
-  "path:$project_dir" --command bash "$project_dir/scripts/run" "$@"
+exec "$bin" "$@"

@@ -18,8 +18,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = str(ROOT / ".cache/om")
+CUSTOM_BINARY = False
 if len(sys.argv) > 2 and sys.argv[1] == "--binary":
     BINARY = str(Path(sys.argv[2]).resolve())
+    CUSTOM_BINARY = True
     del sys.argv[1:3]
 
 
@@ -83,6 +85,11 @@ class Terminal:
 
 
 class VisualizerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not CUSTOM_BINARY and not Path(BINARY).exists():
+            subprocess.run([str(ROOT / "om"), "--help"], check=True, stdout=subprocess.DEVNULL)
+
     def terminal(self, *args, **kwargs):
         terminal = Terminal(*args, **kwargs)
         self.addCleanup(terminal.close)
@@ -95,7 +102,7 @@ class VisualizerTests(unittest.TestCase):
         self.assertIn(b"\x1b[?25h", terminal.output)
         self.assertIn(b"\x1b[?1049l", terminal.output)
 
-    def test_launcher_enters_nix_and_renders_mantra(self):
+    def test_launcher_builds_and_renders_mantra(self):
         t = self.terminal("--seed", "42", launcher=True)
         deadline = time.monotonic()+45
         while b"\x1b[?1049h" not in t.output and time.monotonic() < deadline:

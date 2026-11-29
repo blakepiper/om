@@ -10,20 +10,21 @@ from pathlib import Path
 import sys
 
 
-def library(name, package):
-    path = ctypes.util.find_library(name)
-    paths = ([path] if path else []) + sorted(Path('/nix/store').glob(f'*-{package}-*/lib/lib{name}.so'))
-    for candidate in paths:
+def library(name, *fallbacks):
+    candidates = [ctypes.util.find_library(name), *fallbacks]
+    for candidate in candidates:
+        if not candidate:
+            continue
         try:
-            return C.CDLL(str(candidate))
+            return C.CDLL(candidate)
         except OSError:
-            pass  # A Nix store can contain libraries for several architectures.
+            pass
     raise SystemExit(f'Optional asset generator requires {name}.')
 
 
-cairo = library('cairo', 'cairo')
-pango = library('pango-1.0', 'pango')
-pc = library('pangocairo-1.0', 'pango')
+cairo = library('cairo', 'libcairo.so.2', 'libcairo.so')
+pango = library('pango-1.0', 'libpango-1.0.so.0', 'libpango-1.0.so')
+pc = library('pangocairo-1.0', 'libpangocairo-1.0.so.0', 'libpangocairo-1.0.so')
 
 
 def bind(lib, name, restype, *args):
