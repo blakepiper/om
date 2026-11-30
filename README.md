@@ -182,12 +182,30 @@ percentages are averaged, not capacity-weighted. Samples are local,
 read-only, cached at 1 Hz (hardware every 10 seconds), and require no extra
 programs. Graphs and reactive formations are future work.
 
-The default frame rate is now 30 rather than 60 FPS. The renderer updates
+The default frame rate is now 30 rather than 60 FPS. Display colors are
+quantized in small steps to avoid repainting imperceptible color changes.
+The renderer updates
 dirty cell runs rather than repainting entire changed rows, skips redundant
 trajectory calculations for settled formations, and avoids recomposing paused
 frames. Use `--fps 15` or `--fps 20` for lower-power sessions. Moving content
 does not guarantee burn-in prevention; use desktop display power-off for
 extended inactivity.
+
+## Benchmarking
+
+Build both revisions before benchmarking, so compiler startup is excluded.
+
+```sh
+make
+python3 scripts/benchmark.py .cache/om --mode rain river cycle --fps 15 30 60
+python3 scripts/benchmark.py /tmp/om-old .cache/om --fps 30 60
+python3 scripts/benchmark.py .cache/om --stats --fps 30 --mode cycle
+```
+
+The benchmark reports process CPU as a percentage of one logical CPU,
+ANSI output KiB/s, and actual frame rate under a drained PTY at fixed
+terminal dimensions. It does not include terminal emulator CPU or GPU
+rendering; measure those separately in your actual terminal.
 
 ## Development
 

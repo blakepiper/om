@@ -133,7 +133,7 @@ class VisualizerTests(unittest.TestCase):
                 self.assert_clean(t)
 
     def test_motion_moves_words_between_columns_in_complete_frames(self):
-        t = self.terminal("--seed", "42", "--no-hint")
+        t = self.terminal("--seed", "42", "--no-hint", "--fps", "60")
         t.collect(.5)
         frames = re.findall(rb"\x1b\[\?2026h(.*?)\x1b\[\?2026l", t.output, re.S)
         self.assertGreater(len(frames), 8)

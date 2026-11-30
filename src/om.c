@@ -70,6 +70,9 @@ typedef struct {
     Flow *mantra_points;
     int mantra_point_count, mantra_event, mantra_stage;
     bool mantra_prepared;
+    unsigned stats_event;
+    bool stats_selected;
+    int stats_id;
     Gathering gathering;
     MantraPose mantra_pose;
     const MantraMask *mantra_mask;
@@ -295,7 +298,8 @@ static Color palette_color(int p, double phase) {
 }
 static uint32_t color_at(int previous, int current, double fade, double phase,
                          double light, double highlight) {
-    Color a = palette_color(previous, phase), b = palette_color(current, phase);
+    Color a = palette_color(previous, phase);
+    Color b = previous==current ? a : palette_color(current, phase);
     double r = mix(a.r,b.r,fade), g = mix(a.g,b.g,fade), blue = mix(a.b,b.b,fade);
     r = mix(r,255,.5*highlight);
     g = mix(g,255,.5*highlight);
@@ -1159,8 +1163,14 @@ static void draw_stats(Canvas *c,const Options *o,const Metrics *m,
         if (timeline<next) alpha*=smooth((next-timeline)/2);
     }
     if (alpha<.06) return;
-    int id=(int)(event%MET_COUNT);
-    for (int j=0;j<MET_COUNT && !m->valid[id];j++) id=(id+1)%MET_COUNT;
+    if (!c->stats_selected || c->stats_event!=event) {
+        if (age<1.1) return; /* give rate counters their first baseline */
+        int id=(int)(event%MET_COUNT);
+        for (int j=0;j<MET_COUNT && !m->valid[id];j++) id=(id+1)%MET_COUNT;
+        if (!m->valid[id]) return;
+        c->stats_id=id; c->stats_event=event; c->stats_selected=true;
+    }
+    int id=c->stats_id;
     if (!m->valid[id]) return;
     char text[64]; metric_format(m,id,text,sizeof text);
     int length=(int)strlen(text), reserved=22, span=c->width-reserved-2;
@@ -1176,6 +1186,19 @@ static void draw_stats(Canvas *c,const Options *o,const Metrics *m,
         if (text[j]!=' ') c->frame[y*c->width+x+j]=(Tile){.glyph=GLYPH_ASCII_BASE+(unsigned char)text[j],.rgb=rgb};
     }
 }
+static unsigned quantize_channel(unsigned v,unsigned bg) {
+    unsigned d=v>=bg?v-bg:bg-v;
+    unsigned q=(d+4)/8*8;
+    if (v>=bg) return q>255-bg?255:bg+q;
+    return q>bg?0:bg-q;
+}
+static uint32_t display_color(uint32_t rgb) {
+    unsigned br=background_known?(unsigned)round(terminal_background.r):0;
+    unsigned bg=background_known?(unsigned)round(terminal_background.g):0;
+    unsigned bb=background_known?(unsigned)round(terminal_background.b):0;
+    return (quantize_channel(rgb>>16,br)<<16) |
+           (quantize_channel((rgb>>8)&255,bg)<<8) | quantize_channel(rgb&255,bb);
+}
 static bool tile_changed(const Tile *a,const Tile *b) {
     return a->glyph!=b->glyph || a->rgb!=b->rgb || a->bold!=b->bold;
 }
@@ -1184,6 +1207,9 @@ static bool tile_changed(const Tile *a,const Tile *b) {
 static void publish_frame(Canvas *c,const Options *o,const char **words) {
     for (int y=0;y<c->height;y++) {
         Tile *old=c->previous+y*c->width,*row=c->frame+y*c->width;
+        /* Tiny shade changes are visually negligible but force terminal work. */
+        for (int x=0;x<c->width;x++)
+            if (row[x].glyph>=0) row[x].rgb=display_color(row[x].rgb);
         for (int x=0;x<c->width;) {
             if (!tile_changed(old+x,row+x)) { x++; continue; }
             int first=x,last=x+1;
@@ -1474,8 +1500,8 @@ int main(int argc, char **argv) {
             for (ssize_t i = 0; i < count; ++i) {
                 char key = keys[i];
                 if (key == 'q' || key == 'Q' || key == 27) { stopped = 1; break; }
-                if (key == ' ') { paused = !paused; if (!paused) metrics_reset(&metrics); }
-                else if (key == 's') { o.stats=!o.stats; metrics_reset(&metrics); }
+                if (key == ' ') { paused = !paused; if (!paused) metrics_reset(&metrics); redraw=true; continue; }
+                else if (key == 's') { o.stats=!o.stats; metrics_reset(&metrics); c.stats_selected=false; }
                 else if (key == '+' || key == '=') o.speed = clamp(o.speed+.2,.1,5);
                 else if (key == '-') o.speed = clamp(o.speed-.2,.1,5);
                 else if (key == '[') o.density = clamp(o.density-.05,.2,1);
@@ -1494,9 +1520,8 @@ int main(int argc, char **argv) {
                     o.palette_auto = o.mode_auto = automatic;
                     next_palette = timeline+o.interval;
                     next_scene = timeline+o.scene_interval;
-                }
+                } else continue;
                 redraw = true;
-                invalidate(&c);
             }
         }
         if (o.palette_auto && timeline >= next_palette) {

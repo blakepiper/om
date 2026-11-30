@@ -15,7 +15,7 @@ BINDIR    = $(PREFIX)/bin
 
 CACHE_DIR = .cache
 BIN       = $(CACHE_DIR)/om
-TESTS     = $(CACHE_DIR)/test-morph $(CACHE_DIR)/test-gather $(CACHE_DIR)/test-colors $(CACHE_DIR)/test-metrics
+TESTS     = $(CACHE_DIR)/test-morph $(CACHE_DIR)/test-gather $(CACHE_DIR)/test-colors $(CACHE_DIR)/test-metrics $(CACHE_DIR)/test-render
 
 .PHONY: all run install uninstall test test-c clean
 
@@ -52,11 +52,16 @@ $(CACHE_DIR)/test-metrics: tests/test_metrics.c src/metrics.h
 	@mkdir -p "$(CACHE_DIR)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_metrics.c $(LDFLAGS) $(LDLIBS) -o $@
 
+$(CACHE_DIR)/test-render: tests/test_render.c src/om.c src/mantra.h src/metrics.h
+	@mkdir -p "$(CACHE_DIR)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_render.c $(LDFLAGS) $(LDLIBS) -o $@
+
 test-c: $(TESTS)
 	./$(CACHE_DIR)/test-morph
 	./$(CACHE_DIR)/test-gather
 	./$(CACHE_DIR)/test-colors
 	./$(CACHE_DIR)/test-metrics
+	./$(CACHE_DIR)/test-render
 
 test: $(BIN) test-c
 	python3 tests/test_terminal.py
