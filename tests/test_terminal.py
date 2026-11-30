@@ -146,6 +146,14 @@ class VisualizerTests(unittest.TestCase):
                            "word positions did not move through the screen")
         self.assert_clean(t)
 
+    def test_stats_opt_in_and_toggle(self):
+        t = self.terminal("--stats", "--seed", "42", "--no-mantra", "--fps", "20")
+        t.collect(3.6)
+        self.assertRegex(t.output, rb"\x1b\[22;38;2;\d+;\d+;\d+m[CR]\x1b\[")
+        t.send(b"s")
+        t.collect(.2)
+        self.assert_clean(t)
+
     def test_resize_including_tiny_terminals(self):
         t = self.terminal("--mode", "lotus", "--no-hint")
         for width, height in ((100,32), (1,1), (6,2), (23,7), (240,80), (80,24)):

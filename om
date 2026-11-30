@@ -32,7 +32,7 @@ find_compiler() {
 
 needs_build() {
   [ ! -x "$bin" ] && return 0
-  [ -n "$(find "$project_dir/src/om.c" "$project_dir/src/mantra.h" "$self" -newer "$bin" 2>/dev/null)" ] && return 0
+  [ -n "$(find "$project_dir/src/om.c" "$project_dir/src/mantra.h" "$project_dir/src/metrics.h" "$self" -newer "$bin" 2>/dev/null)" ] && return 0
   [ ! -f "$cache_dir/compiler" ] && return 0
   [ "$(cat "$cache_dir/compiler")" != "$1" ]
 }

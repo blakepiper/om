@@ -17,6 +17,8 @@
 #include <unistd.h>
 
 #include "mantra.h"
+#include "metrics.h"
+#define GLYPH_ASCII_BASE 512
 
 #define PI 3.14159265358979323846
 #define SLOT 6
@@ -78,7 +80,8 @@ typedef struct {
     int fps, palette, mode, color;
     double speed, density, interval, scene_interval, mantra_interval, duration;
     unsigned seed;
-    bool ascii, palette_auto, mode_auto, no_mantra;
+    bool ascii, palette_auto, mode_auto, no_mantra, stats;
+    double stats_brightness;
 } Options;
 
 static struct termios saved_termios;
@@ -693,6 +696,13 @@ static Flow formation(const Canvas *c, int mode, int id, double t) {
 static Flow motion_position(const Canvas *c, int id, double t, double timeline) {
     const Motion *m = &c->motion;
     const Particle *p = &c->particles[id];
+    double w = smoother((timeline-m->changed)/m->duration);
+    if (w >= 1 || (!m->linear_source && m->from == m->to &&
+                   p->from_offset.x == p->to_offset.x && p->from_offset.y == p->to_offset.y)) {
+        Flow b = formation(c,m->to,id,t);
+        b.x += p->to_offset.x; b.y += p->to_offset.y;
+        return b;
+    }
     Flow a;
     if (m->linear_source) {
         double age = timeline-m->changed;
@@ -702,9 +712,9 @@ static Flow motion_position(const Canvas *c, int id, double t, double timeline) 
         a = formation(c,m->from,id,t);
         a.x += p->from_offset.x; a.y += p->from_offset.y;
     }
+    if (w <= 0) return a;
     Flow b = formation(c,m->to,id,t);
     b.x += p->to_offset.x; b.y += p->to_offset.y;
-    double w = smoother((timeline-m->changed)/m->duration);
     return (Flow){mix(a.x,b.x,w),mix(a.y,b.y,w),mix(a.light,b.light,w)};
 }
 static int next_mode(int mode) { return (mode+1)%MODE_COUNT; }
@@ -1018,8 +1028,7 @@ static double update_gathering(Canvas *c, const Options *o, double t, double tim
 }
 static Flow gathering_position(const Canvas *c, const Options *o, int id,
                                double t, double timeline) {
-    Flow ambient = motion_position(c,id,t,timeline);
-    if (!c->mantra_stage) return ambient;
+    if (!c->mantra_stage) return motion_position(c,id,t,timeline);
     const Particle *p = &c->particles[id];
     const Gathering *g = &c->gathering;
     double start = c->mantra_event*o->mantra_interval+o->mantra_interval*.25;
@@ -1039,6 +1048,7 @@ static Flow gathering_position(const Canvas *c, const Options *o, int id,
                         mix(p->gather_origin.y,target.y,w)+p->gather_velocity.y*g->gather*tangent,
                         mix(p->gather_origin.light,target.light,w)};
     } else {
+        Flow ambient = motion_position(c,id,t,timeline);
         ambient.x += p->release_offset.x; ambient.y += p->release_offset.y;
         result = (Flow){mix(target.x,ambient.x,w),mix(target.y,ambient.y,w),
                         mix(target.light,ambient.light,w)};
@@ -1100,7 +1110,7 @@ static void mantra_fragment(Canvas *c, const Options *o, int id, Flow position,
             if (!o->palette_auto && !strcmp(palettes[o->palette].name,"rainbow"))
                 phase = x/(double)c->width+y*.3/c->height-t*.125;
             uint32_t rgb = color_at(from,o->palette,fade,phase,position.light*gather,.8*gather);
-            if (tile->glyph >= 260) {
+            if (tile->glyph >= 260 && tile->glyph <= 275) {
                 pattern |= (unsigned)(tile->glyph-260);
                 /* Overlapping pieces share ink rather than flickering by order. */
                 if (tile->rgb > rgb) rgb = tile->rgb;
@@ -1111,6 +1121,9 @@ static void mantra_fragment(Canvas *c, const Options *o, int id, Flow position,
 }
 static void draw_glyph(int glyph, const char **words) {
     if (glyph < 4) { fputs(words[glyph],stdout); return; }
+    if (glyph >= GLYPH_ASCII_BASE+32 && glyph <= GLYPH_ASCII_BASE+126) {
+        fputc(glyph-GLYPH_ASCII_BASE,stdout); return;
+    }
     static const unsigned quadrants[] = {
         0x20,0x2598,0x259d,0x2580,0x2596,0x258c,0x259e,0x259b,
         0x2597,0x259a,0x2590,0x259c,0x2584,0x2599,0x259f,0x2588
@@ -1121,8 +1134,82 @@ static void draw_glyph(int glyph, const char **words) {
                             (unsigned char)(0x80u | (cp & 63u)),0};
     fputs((const char *)utf8,stdout);
 }
-static void draw(Canvas *c, const Options *o, double t, int from, double fade,
-                 double timeline) {
+/* Remove whole words, never half of a shaped glyph. */
+static void metric_clear(Canvas *c,int x,int y) {
+    Tile *row=c->frame+y*c->width;
+    int first=x;
+    while (first>0 && row[first].glyph==-3) first--;
+    row[first]=(Tile){.glyph=-1};
+    for (int j=first+1;j<c->width && row[j].glyph==-3;j++)
+        row[j]=(Tile){.glyph=-1};
+}
+static void draw_stats(Canvas *c,const Options *o,const Metrics *m,
+                       double timeline,int from,double fade) {
+    if (!o->stats || !m || c->mantra_stage || c->width<25 || c->height<8) return;
+    const double period=22, visible=17;
+    unsigned event=(unsigned)floor(timeline/period);
+    double age=mod(timeline,period);
+    double alpha=smooth(age/3)*smooth((visible-age)/2);
+    if (!o->no_mantra && c->mantra_point_count) {
+        double start=c->mantra_event*o->mantra_interval+o->mantra_interval*.25;
+        double end=start+c->gathering.gather+c->gathering.hold+c->gathering.release;
+        if (timeline<start) alpha*=smooth((start-timeline)/2);
+        else alpha*=smooth((timeline-end)/2);
+        double next=start+o->mantra_interval;
+        if (timeline<next) alpha*=smooth((next-timeline)/2);
+    }
+    if (alpha<.06) return;
+    int id=(int)(event%MET_COUNT);
+    for (int j=0;j<MET_COUNT && !m->valid[id];j++) id=(id+1)%MET_COUNT;
+    if (!m->valid[id]) return;
+    char text[64]; metric_format(m,id,text,sizeof text);
+    int length=(int)strlen(text), reserved=22, span=c->width-reserved-2;
+    if (length>reserved || span<1) return;
+    double xphase=variation(o->seed,event+870000)*2*span;
+    double yspan=c->height-3, yphase=variation(o->seed,event+880000)*2*yspan;
+    int x=1+(int)lround(reflected(xphase+age*3,span));
+    int y=1+(int)lround(reflected(yphase+age*.85,yspan));
+    uint32_t rgb=color_at(from,o->palette,fade,.78,alpha*o->stats_brightness,0);
+    for (int j=0;j<length;j++) {
+        if (alpha<variation(o->seed,event*71+(unsigned)j+890000)) continue;
+        metric_clear(c,x+j,y);
+        if (text[j]!=' ') c->frame[y*c->width+x+j]=(Tile){.glyph=GLYPH_ASCII_BASE+(unsigned char)text[j],.rgb=rgb};
+    }
+}
+static bool tile_changed(const Tile *a,const Tile *b) {
+    return a->glyph!=b->glyph || a->rgb!=b->rgb || a->bold!=b->bold;
+}
+/* Update only dirty runs, expanding to both old and new word boundaries.
+   Erase a run only if glyph ownership changed, not for a color-only update. */
+static void publish_frame(Canvas *c,const Options *o,const char **words) {
+    for (int y=0;y<c->height;y++) {
+        Tile *old=c->previous+y*c->width,*row=c->frame+y*c->width;
+        for (int x=0;x<c->width;) {
+            if (!tile_changed(old+x,row+x)) { x++; continue; }
+            int first=x,last=x+1;
+            while (first>0 && (old[first].glyph==-3 || row[first].glyph==-3)) first--;
+            while (last<c->width && (old[last].glyph==-3 || row[last].glyph==-3 ||
+                   tile_changed(old+last,row+last))) last++;
+            bool erase=false;
+            for (int k=first;k<last;k++) {
+                if (old[k].glyph==-2 || (old[k].glyph>=0 && old[k].glyph!=row[k].glyph) ||
+                    (old[k].glyph==-3 && row[k].glyph!=-3)) { erase=true; break; }
+            }
+            if (erase) printf("\033[%d;%dH\033[0;49m\033[%dX",y+1,first+1,last-first);
+            for (int k=first;k<last;k++) {
+                if (row[k].glyph<0 || (!erase && !tile_changed(old+k,row+k))) continue;
+                printf("\033[%d;%dH",y+1,k+1);
+                set_color(row[k].rgb,row[k].bold,o->color);
+                draw_glyph(row[k].glyph,words);
+            }
+            x=last;
+        }
+    }
+    memcpy(c->previous,c->frame,(size_t)c->width*(size_t)c->height*sizeof *c->frame);
+}
+
+static void draw_with_metrics(Canvas *c, const Options *o, double t, int from, double fade,
+                 double timeline, const Metrics *metrics) {
     const char **words = o->ascii ? latin : devanagari;
     double gather = update_gathering(c,o,t,timeline);
     for (int i = 0; i < c->width*c->height; ++i)
@@ -1201,25 +1288,11 @@ static void draw(Canvas *c, const Options *o, double t, int from, double fade,
                 if (variation(c->gathering.seed,(unsigned)(y*c->width+x)+1000) < fill)
                     c->frame[y*c->width+x] = (Tile){.glyph=275,.rgb=rgb};
     }
-    /* Compose first, then publish complete rows in one synchronized update.
-       No visible clear-then-repaint phase, and no periodic word replacement. */
-    for (int y = 0; y < c->height; ++y) {
-        bool changed = false;
-        for (int x = 0; x < c->width && !changed; ++x) {
-            const Tile *a = &c->previous[y*c->width+x], *b = &c->frame[y*c->width+x];
-            changed = a->glyph != b->glyph || a->rgb != b->rgb;
-        }
-        if (!changed) continue;
-        printf("\033[%d;1H\033[0;49m\033[2K",y+1);
-        for (int x = 0; x < c->width; ++x) {
-            const Tile *tile = &c->frame[y*c->width+x];
-            if (tile->glyph < 0) continue;
-            printf("\033[%d;%dH",y+1,x+1);
-            set_color(tile->rgb,false,o->color);
-            draw_glyph(tile->glyph,words);
-        }
-    }
-    memcpy(c->previous,c->frame,(size_t)c->width*(size_t)c->height*sizeof *c->frame);
+    draw_stats(c,o,metrics,timeline,from,fade);
+    publish_frame(c,o,words);
+}
+static void draw(Canvas *c,const Options *o,double t,int from,double fade,double timeline) {
+    draw_with_metrics(c,o,t,from,fade,timeline,NULL);
 }
 static void usage(FILE *out) {
     fputs("om — a full-terminal mantra visualizer\n\n"
@@ -1227,13 +1300,15 @@ static void usage(FILE *out) {
           "  --mode NAME       river, bloom, lotus, rain, incense, lanterns, mandala, whirlpool, flag,\n"
           "                    lava, galaxy, cycle (default: cycle)\n"
           "  --palette NAME    pin a palette (default: blend curated palettes)\n"
-          "  --fps N           frames per second, 5..60 (default: 60)\n"
+          "  --fps N           frames per second, 5..60 (default: 30)\n"
           "  --speed N         animation speed, 0.1..5 (default: 1)\n"
           "  --density N       glyph density, 0.2..1 (default: 0.95)\n"
           "  --interval N      seconds per palette, 5..3600 (default: 8)\n"
           "  --scene-interval N  seconds per seamless morph, 10..3600 (default: 24)\n"
           "  --mantra-interval N  seconds between large mantra formations, 32..3600 (default: 120)\n"
           "  --no-mantra       disable the large mantra gatherings\n"
+          "  --stats           show moving system metrics\n"
+          "  --stats-brightness N  maximum metric light, 0.1..1 (default: 0.6)\n"
           "  --color MODE      auto, truecolor, 256 (default: auto)\n"
           "  --ascii           use Latin words instead of Devanagari\n"
           "  --duration N      exit after N seconds (default: unlimited)\n"
@@ -1241,7 +1316,7 @@ static void usage(FILE *out) {
           "  --list            list palettes and motions\n"
           "  -h, --help        show this help\n\n"
           "Keys: q/esc quit, space pause, p palette, m motion, a auto-cycle,\n"
-          "      +/- speed, [/] density. Ctrl-C also exits cleanly.\n",out);
+          "      +/- speed, [/] density, s toggle stats. Ctrl-C also exits cleanly.\n",out);
 }
 static int named(const char *s, const char *const *names, int count) {
     for (int i = 0; i < count; ++i) if (!strcmp(s,names[i])) return i;
@@ -1266,6 +1341,8 @@ static int parse(int argc, char **argv, Options *o) {
             for (int p = 0; p < PALETTE_COUNT; ++p) printf("  %s\n",palettes[p].name);
             return 1;
         }
+        if (!strcmp(arg,"--stats")) { o->stats=true; continue; }
+        if (!strcmp(arg,"--no-stats")) { o->stats=false; continue; }
         if (!strcmp(arg,"--ascii")) { o->ascii = true; continue; }
         if (!strcmp(arg,"--no-mantra")) { o->no_mantra = true; continue; }
         if (!strcmp(arg,"--no-hint")) continue; /* Compatibility with older commands. */
@@ -1292,6 +1369,8 @@ static int parse(int argc, char **argv, Options *o) {
             if (!strcmp(arg,"--fps")) {
                 if (!number(value,5,60,&n) || floor(n) != n) goto invalid;
                 o->fps = (int)n;
+            } else if (!strcmp(arg,"--stats-brightness")) {
+                if (!number(value,.1,1,&o->stats_brightness)) goto invalid;
             } else if (!strcmp(arg,"--speed")) {
                 if (!number(value,.1,5,&o->speed)) goto invalid;
             } else if (!strcmp(arg,"--density")) {
@@ -1324,7 +1403,7 @@ static double startup_animation(Options *o) {
 int main(int argc, char **argv) {
     struct timespec seed_time;
     clock_gettime(CLOCK_REALTIME,&seed_time);
-    Options o = {.fps=60,.palette=4,.mode=1,.speed=1,.density=.95,.interval=8,.scene_interval=24,.mantra_interval=120,
+    Options o = {.fps=30,.stats_brightness=.6,.palette=4,.mode=1,.speed=1,.density=.95,.interval=8,.scene_interval=24,.mantra_interval=120,
                  .palette_auto=true,.mode_auto=true,
                  .seed=(unsigned)seed_time.tv_sec ^ (unsigned)seed_time.tv_nsec ^ ((unsigned)getpid()*0x9e3779b9u)};
     int parsed = parse(argc,argv,&o);
@@ -1360,7 +1439,8 @@ int main(int argc, char **argv) {
     double next_scene = o.scene_interval;
     reset_motion(&c,&o,animation,timeline);
     int from_palette = o.palette;
-    bool paused = false;
+    bool paused = false, redraw = true;
+    Metrics metrics={0};
     while (!stopped) {
         double frame_start = now(), dt = clamp(frame_start-last,0,.25);
         last = frame_start;
@@ -1377,12 +1457,14 @@ int main(int argc, char **argv) {
             if (!terminal_active && !enter_terminal()) { result = 1; break; }
             resized = 1;
             last = now();
+            metrics_reset(&metrics);
         }
         if (resized) {
             resized = 0;
             if (!resize_canvas(&c)) { result = 1; break; }
             reset_motion(&c,&o,animation,timeline);
             next_scene = timeline+o.scene_interval;
+            redraw = true;
         }
         if (!paused) { animation += dt*o.speed; timeline += dt; }
         char keys[128];
@@ -1392,7 +1474,8 @@ int main(int argc, char **argv) {
             for (ssize_t i = 0; i < count; ++i) {
                 char key = keys[i];
                 if (key == 'q' || key == 'Q' || key == 27) { stopped = 1; break; }
-                if (key == ' ') paused = !paused;
+                if (key == ' ') { paused = !paused; if (!paused) metrics_reset(&metrics); }
+                else if (key == 's') { o.stats=!o.stats; metrics_reset(&metrics); }
                 else if (key == '+' || key == '=') o.speed = clamp(o.speed+.2,.1,5);
                 else if (key == '-') o.speed = clamp(o.speed-.2,.1,5);
                 else if (key == '[') o.density = clamp(o.density-.05,.2,1);
@@ -1412,6 +1495,7 @@ int main(int argc, char **argv) {
                     next_palette = timeline+o.interval;
                     next_scene = timeline+o.scene_interval;
                 }
+                redraw = true;
                 invalidate(&c);
             }
         }
@@ -1429,10 +1513,15 @@ int main(int argc, char **argv) {
             next_scene = timeline+o.scene_interval;
         }
         double fade = smooth((timeline-palette_changed)/o.interval);
-        fputs("\033[?2026h",stdout);
-        draw(&c,&o,animation,from_palette,fade,timeline);
-        fputs("\033[?2026l",stdout);
-        if (fflush(stdout) == EOF) { result = 1; break; }
+        if (!paused || redraw) {
+            if (o.stats && !paused) metrics_update(&metrics,frame_start);
+            fputs("\033[?2026h",stdout);
+            if (o.stats) draw_with_metrics(&c,&o,animation,from_palette,fade,timeline,&metrics);
+            else draw(&c,&o,animation,from_palette,fade,timeline);
+            fputs("\033[?2026l",stdout);
+            if (fflush(stdout) == EOF) { result = 1; break; }
+            redraw=false;
+        }
         deadline += 1.0/o.fps;
         double remaining = deadline-now();
         if (remaining < -1.0/o.fps) deadline = now();

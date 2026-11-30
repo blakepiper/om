@@ -15,13 +15,13 @@ BINDIR    = $(PREFIX)/bin
 
 CACHE_DIR = .cache
 BIN       = $(CACHE_DIR)/om
-TESTS     = $(CACHE_DIR)/test-morph $(CACHE_DIR)/test-gather $(CACHE_DIR)/test-colors
+TESTS     = $(CACHE_DIR)/test-morph $(CACHE_DIR)/test-gather $(CACHE_DIR)/test-colors $(CACHE_DIR)/test-metrics
 
 .PHONY: all run install uninstall test test-c clean
 
 all: $(BIN)
 
-$(BIN): src/om.c src/mantra.h
+$(BIN): src/om.c src/mantra.h src/metrics.h
 	@mkdir -p "$(CACHE_DIR)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) src/om.c $(LDFLAGS) $(LDLIBS) -o $@
 	@if c=$$(command -v "$(firstword $(CC))" 2>/dev/null); then printf '%s\n' "$$c" > "$(CACHE_DIR)/compiler"; fi
@@ -36,22 +36,27 @@ install: $(BIN)
 uninstall:
 	rm -f "$(DESTDIR)$(BINDIR)/om"
 
-$(CACHE_DIR)/test-morph: tests/test_morph.c src/om.c src/mantra.h
+$(CACHE_DIR)/test-morph: tests/test_morph.c src/om.c src/mantra.h src/metrics.h
 	@mkdir -p "$(CACHE_DIR)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_morph.c $(LDFLAGS) $(LDLIBS) -o $@
 
-$(CACHE_DIR)/test-gather: tests/test_gather.c src/om.c src/mantra.h
+$(CACHE_DIR)/test-gather: tests/test_gather.c src/om.c src/mantra.h src/metrics.h
 	@mkdir -p "$(CACHE_DIR)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_gather.c $(LDFLAGS) $(LDLIBS) -o $@
 
-$(CACHE_DIR)/test-colors: tests/test_colors.c src/om.c src/mantra.h
+$(CACHE_DIR)/test-colors: tests/test_colors.c src/om.c src/mantra.h src/metrics.h
 	@mkdir -p "$(CACHE_DIR)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_colors.c $(LDFLAGS) $(LDLIBS) -o $@
+
+$(CACHE_DIR)/test-metrics: tests/test_metrics.c src/metrics.h
+	@mkdir -p "$(CACHE_DIR)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_metrics.c $(LDFLAGS) $(LDLIBS) -o $@
 
 test-c: $(TESTS)
 	./$(CACHE_DIR)/test-morph
 	./$(CACHE_DIR)/test-gather
 	./$(CACHE_DIR)/test-colors
+	./$(CACHE_DIR)/test-metrics
 
 test: $(BIN) test-c
 	python3 tests/test_terminal.py

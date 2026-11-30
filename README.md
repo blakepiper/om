@@ -12,7 +12,7 @@ interpreter, package manager, or external assets at runtime.
 
 On any standard Linux system with a C11 compiler (`$CC`, `cc`, `gcc`, or `clang`),
 the POSIX `/bin/sh` launcher compiles `src/om.c` into `.cache/om` when necessary
-and runs it. Subsequent launches reuse `.cache/om` until `src/om.c`, `src/mantra.h`,
+and runs it. Subsequent launches reuse `.cache/om` until `src/om.c`, `src/mantra.h`, `src/metrics.h`,
 `om`, or the compiler changes. Running `./om` requires only `/bin/sh`, a C11
 compiler, `libc`, and `libm`—no package manager, `make`, external libraries, or
 internet access. You can also symlink `om` into a directory on your `$PATH`.
@@ -79,14 +79,14 @@ are controlled by your terminal. If the script is missing or malformed, try
   to stay in one formation. Pressing `m` also morphs into the requested mode.
   Use `--mode rain` to stay in rain; `--mode aurora` is an alias for river.
 - The animation fills the terminal, adapts to resizing, and restores the cursor,
-  screen, and terminal settings on exit or suspension. The app shows only the
+  screen, and terminal settings on exit or suspension. By default the app shows only the
   animation: no startup hints, status text, or overlays. Keyboard shortcuts work
   silently. Space pauses the animation and automatic cycling.
   The animation uses your terminal's default background, including transparency.
   Faint words blend toward its configured color rather than toward black. The
   app queries that color invisibly at startup; terminals without color-query
   support use a fallback that keeps faint text colored.
-- Motion defaults to 60 fps with continuous word trajectories and a stable frame
+- Motion defaults to 30 fps (use `--fps 60` for full-rate animation) with continuous word trajectories and a stable frame
   schedule. A denser word field fills the screen, with a default density of 0.95;
   use `[` / `]` or `--density` to adjust it. Words keep their identity while moving;
   neighboring rows share their
@@ -134,6 +134,7 @@ The four written words stay intact; the visualization is an artistic treatment.
 | `p` | Next palette |
 | `m` | Next motion |
 | `a` | Toggle automatic palette and motion cycling |
+| `s` | Toggle moving system statistics |
 | `+` / `-` | Faster / slower |
 | `[` / `]` | Fewer / more words |
 
@@ -164,6 +165,29 @@ The four written words stay intact; the visualization is an artistic treatment.
 Truecolor is selected when `COLORTERM` advertises `truecolor` or `24bit`;
 otherwise the renderer uses xterm's 256-color palette. Use `--color truecolor`
 if your terminal supports it but does not advertise it.
+
+## System monitoring and resource usage
+
+```sh
+./om --stats
+./om --stats --stats-brightness 0.4 --fps 20
+./om --fps 60
+```
+
+Optional drifting, fading statistics rotate through CPU, RAM, load, CPU
+temperature (supported hwmon drivers), battery, network RX/TX, uptime and
+local time. Missing sensors are skipped. Network totals sum non-loopback
+interfaces and can double-count VPN or bridge traffic; multiple battery
+percentages are averaged, not capacity-weighted. Samples are local,
+read-only, cached at 1 Hz (hardware every 10 seconds), and require no extra
+programs. Graphs and reactive formations are future work.
+
+The default frame rate is now 30 rather than 60 FPS. The renderer updates
+dirty cell runs rather than repainting entire changed rows, skips redundant
+trajectory calculations for settled formations, and avoids recomposing paused
+frames. Use `--fps 15` or `--fps 20` for lower-power sessions. Moving content
+does not guarantee burn-in prevention; use desktop display power-off for
+extended inactivity.
 
 ## Development
 
