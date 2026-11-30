@@ -147,9 +147,20 @@ class VisualizerTests(unittest.TestCase):
         self.assert_clean(t)
 
     def test_stats_opt_in_and_toggle(self):
-        t = self.terminal("--stats", "--seed", "42", "--no-mantra", "--fps", "20")
-        t.collect(3.6)
-        self.assertRegex(t.output, rb"\x1b\[22;38;2;\d+;\d+;\d+m[CR]\x1b\[")
+        t = self.terminal("--stats", "--seed", "42", "--fps", "20",
+                          background=b"\x1b]11;rgb:0000/0000/0000\x1b\\")
+        t.collect(3.2)
+        frames = re.findall(rb"\x1b\[\?2026h(.*?)\x1b\[\?2026l", t.output, re.S)
+        placement = re.compile(rb"\x1b\[(\d+);(\d+)H\x1b\[1;38;2;\d+;\d+;\d+m([A-Z])")
+        def label_positions(frame, label):
+            cells = {(int(y), int(x)): ch for y,x,ch in placement.findall(frame)}
+            return {(y,x) for (y,x) in cells
+                    if all(cells.get((y,x+i)) == bytes([ch]) for i,ch in enumerate(label))}
+        cpu = set().union(*(label_positions(frame, b"CPU") for frame in frames))
+        ram = set().union(*(label_positions(frame, b"RAM") for frame in frames))
+        self.assertTrue(cpu, "CPU label not visible")
+        self.assertTrue(ram, "RAM label not visible")
+        self.assertGreater(len(cpu | ram), 2, "stats are stationary")
         t.send(b"s")
         t.collect(.2)
         self.assert_clean(t)

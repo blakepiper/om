@@ -174,9 +174,11 @@ if your terminal supports it but does not advertise it.
 ./om --fps 60
 ```
 
-Optional drifting, fading statistics rotate through CPU, RAM, load, CPU
-temperature (supported hwmon drivers), battery, network RX/TX, uptime and
-local time. Missing sensors are skipped. Network totals sum non-loopback
+Optional drifting, fading statistics show CPU and RAM together in a bright,
+borderless cluster within the first couple of seconds. A third line rotates
+through load, CPU temperature (supported hwmon drivers), battery, network
+RX/TX, uptime and local time. The cluster moves and fades between events and
+yields during large mantra gatherings. Default metric brightness is 0.9. Missing sensors are skipped. Network totals sum non-loopback
 interfaces and can double-count VPN or bridge traffic; multiple battery
 percentages are averaged, not capacity-weighted. Samples are local,
 read-only, cached at 1 Hz (hardware every 10 seconds), and require no extra

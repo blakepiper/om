@@ -29,6 +29,33 @@ int main(void) {
     assert(display_color(0x30183c)==0x30183c);
     uint32_t q=display_color(0x321a40);
     assert((q>>16)>=48 && ((q>>8)&255)>=24 && (q&255)>=60);
-    puts("dirty renderer checks passed");
+    /* Stats must be legible as a cluster, not isolated random letters. */
+    Tile screen[80*24];
+    Canvas stats={.width=80,.height=24,.frame=screen};
+    Metrics m={0}; m.valid[MET_CPU]=m.valid[MET_RAM]=true;
+    m.values[MET_CPU]=24; m.values[MET_RAM]=41;
+    Options so={.stats=true,.stats_brightness=.9,.no_mantra=true,.palette=0,.seed=42};
+    int previous=-1;
+    for (int step=1;step<=5;step++) {
+        for (int i=0;i<80*24;i++) screen[i]=(Tile){.glyph=-1};
+        draw_stats(&stats,&so,&m,step,0,1);
+        int cpu=-1,ram=-1;
+        for (int i=0;i<80*24-2;i++) {
+            if (screen[i].glyph==GLYPH_ASCII_BASE+'C' &&
+                screen[i+1].glyph==GLYPH_ASCII_BASE+'P' &&
+                screen[i+2].glyph==GLYPH_ASCII_BASE+'U') cpu=i;
+            if (screen[i].glyph==GLYPH_ASCII_BASE+'R' &&
+                screen[i+1].glyph==GLYPH_ASCII_BASE+'A' &&
+                screen[i+2].glyph==GLYPH_ASCII_BASE+'M') ram=i;
+        }
+        assert(cpu>=0 && ram==cpu+80 && screen[cpu].bold);
+        assert(cpu!=previous);
+        previous=cpu;
+    }
+    stats.mantra_stage=1;
+    for (int i=0;i<80*24;i++) screen[i]=(Tile){.glyph=-1};
+    draw_stats(&stats,&so,&m,5,0,1);
+    for (int i=0;i<80*24;i++) assert(screen[i].glyph==-1);
+    puts("dirty renderer and stats checks passed");
     return 0;
 }

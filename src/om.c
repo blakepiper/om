@@ -1147,43 +1147,84 @@ static void metric_clear(Canvas *c,int x,int y) {
     for (int j=first+1;j<c->width && row[j].glyph==-3;j++)
         row[j]=(Tile){.glyph=-1};
 }
+/* A readable, borderless moving cluster. Reserve its whole footprint so
+   surrounding mantra words cannot visually run into the numbers. */
+static uint32_t stats_color(const Options *o,int from,double fade,double alpha) {
+    Color a=palette_color(from,.94), b=palette_color(o->palette,.94);
+    Color ink={mix(a.r,b.r,fade),mix(a.g,b.g,fade),mix(a.b,b.b,fade)};
+    Color bg=background_known?terminal_background:(Color){0,0,0};
+    double luminance=.2126*bg.r+.7152*bg.g+.0722*bg.b;
+    double target=luminance>140?0:255;
+    double strength=clamp(o->stats_brightness,0,1)*alpha;
+    ink.r=mix(bg.r,mix(ink.r,target,.70),strength);
+    ink.g=mix(bg.g,mix(ink.g,target,.70),strength);
+    ink.b=mix(bg.b,mix(ink.b,target,.70),strength);
+    return ((uint32_t)round(ink.r)<<16)|((uint32_t)round(ink.g)<<8)|(uint32_t)round(ink.b);
+}
 static void draw_stats(Canvas *c,const Options *o,const Metrics *m,
                        double timeline,int from,double fade) {
-    if (!o->stats || !m || c->mantra_stage || c->width<25 || c->height<8) return;
-    const double period=22, visible=17;
+    if (!o->stats || !m || c->mantra_stage || c->width<12 || c->height<5) return;
+    const double period=18, visible=16;
     unsigned event=(unsigned)floor(timeline/period);
     double age=mod(timeline,period);
-    double alpha=smooth(age/3)*smooth((visible-age)/2);
+    double alpha=smooth((age+.15)/.75)*smooth((visible-age)/1.25);
     if (!o->no_mantra && c->mantra_point_count) {
         double start=c->mantra_event*o->mantra_interval+o->mantra_interval*.25;
         double end=start+c->gathering.gather+c->gathering.hold+c->gathering.release;
-        if (timeline<start) alpha*=smooth((start-timeline)/2);
-        else alpha*=smooth((timeline-end)/2);
+        if (timeline<start) alpha*=smooth((start-timeline)/1.25);
+        else alpha*=smooth((timeline-end)/1.25);
         double next=start+o->mantra_interval;
-        if (timeline<next) alpha*=smooth((next-timeline)/2);
+        if (timeline<next) alpha*=smooth((next-timeline)/1.25);
     }
-    if (alpha<.06) return;
-    if (!c->stats_selected || c->stats_event!=event) {
-        if (age<1.1) return; /* give rate counters their first baseline */
-        int id=(int)(event%MET_COUNT);
-        for (int j=0;j<MET_COUNT && !m->valid[id];j++) id=(id+1)%MET_COUNT;
-        if (!m->valid[id]) return;
-        c->stats_id=id; c->stats_event=event; c->stats_selected=true;
+    if (alpha<.12) return;
+    char lines[3][64]={{0}};
+    int count=0;
+    if (m->valid[MET_CPU]) metric_format(m,MET_CPU,lines[count++],sizeof lines[0]);
+    if (m->valid[MET_RAM]) metric_format(m,MET_RAM,lines[count++],sizeof lines[0]);
+    if (count<3 && c->height>=8) {
+        const int extras[]={MET_TEMP,MET_LOAD,MET_BAT,MET_RX,MET_TX,MET_UPTIME,MET_CLOCK};
+        if (!c->stats_selected || c->stats_event!=event) {
+            c->stats_selected=false;
+            for (unsigned j=0;j<sizeof extras/sizeof extras[0];j++) {
+                int id=extras[(event+j)%(sizeof extras/sizeof extras[0])];
+                if (!m->valid[id]) continue;
+                c->stats_id=id; c->stats_event=event; c->stats_selected=true; break;
+            }
+        }
+        if (c->stats_selected && m->valid[c->stats_id])
+            metric_format(m,c->stats_id,lines[count++],sizeof lines[0]);
     }
-    int id=c->stats_id;
-    if (!m->valid[id]) return;
-    char text[64]; metric_format(m,id,text,sizeof text);
-    int length=(int)strlen(text), reserved=22, span=c->width-reserved-2;
-    if (length>reserved || span<1) return;
-    double xphase=variation(o->seed,event+870000)*2*span;
-    double yspan=c->height-3, yphase=variation(o->seed,event+880000)*2*yspan;
-    int x=1+(int)lround(reflected(xphase+age*3,span));
-    int y=1+(int)lround(reflected(yphase+age*.85,yspan));
-    uint32_t rgb=color_at(from,o->palette,fade,.78,alpha*o->stats_brightness,0);
-    for (int j=0;j<length;j++) {
-        if (alpha<variation(o->seed,event*71+(unsigned)j+890000)) continue;
-        metric_clear(c,x+j,y);
-        if (text[j]!=' ') c->frame[y*c->width+x+j]=(Tile){.glyph=GLYPH_ASCII_BASE+(unsigned char)text[j],.rgb=rgb};
+    if (!count) return;
+    /* A fixed-size moving footprint prevents position jumps as digits change. */
+    int reserved=c->width>=26?22:c->width-4;
+    int span=c->width-reserved-3, yspan=c->height-5;
+    if (span<0 || yspan<0) return;
+    double xp=variation(o->seed,event+870000)*2*span;
+    double yp=variation(o->seed,event+880000)*2*yspan;
+    int x=1+(int)lround(reflected(xp+age*2.3,span));
+    int y=1+(int)lround(reflected(yp+age*.72,yspan));
+    int longest=0;
+    for (int i=0;i<count;i++) {
+        int len=(int)strlen(lines[i]);
+        if (len<=reserved && len>longest) longest=len;
+    }
+    if (!longest) return;
+    /* Fade the surrounding clearing area as a unit: no scattered letters. */
+    for (int r=y-1;r<=y+count && r<c->height;r++) {
+        for (int col=x-1;col<=x+longest && col<c->width-1;col++) {
+            bool inside=r>=y && r<y+count && col>=x && col<x+longest;
+            if (inside || alpha>=.65) metric_clear(c,col,r);
+        }
+    }
+    uint32_t rgb=stats_color(o,from,fade,alpha);
+    for (int i=0;i<count;i++) {
+        int len=(int)strlen(lines[i]);
+        if (len>reserved) continue;
+        for (int j=0;j<len;j++) {
+            if (lines[i][j]!=' ')
+                c->frame[(y+i)*c->width+x+j]=(Tile){
+                    .glyph=GLYPH_ASCII_BASE+(unsigned char)lines[i][j],.rgb=rgb,.bold=true};
+        }
     }
 }
 static unsigned quantize_channel(unsigned v,unsigned bg) {
@@ -1334,7 +1375,7 @@ static void usage(FILE *out) {
           "  --mantra-interval N  seconds between large mantra formations, 32..3600 (default: 120)\n"
           "  --no-mantra       disable the large mantra gatherings\n"
           "  --stats           show moving system metrics\n"
-          "  --stats-brightness N  maximum metric light, 0.1..1 (default: 0.6)\n"
+          "  --stats-brightness N  maximum metric light, 0.1..1 (default: 0.9)\n"
           "  --color MODE      auto, truecolor, 256 (default: auto)\n"
           "  --ascii           use Latin words instead of Devanagari\n"
           "  --duration N      exit after N seconds (default: unlimited)\n"
@@ -1429,7 +1470,7 @@ static double startup_animation(Options *o) {
 int main(int argc, char **argv) {
     struct timespec seed_time;
     clock_gettime(CLOCK_REALTIME,&seed_time);
-    Options o = {.fps=30,.stats_brightness=.6,.palette=4,.mode=1,.speed=1,.density=.95,.interval=8,.scene_interval=24,.mantra_interval=120,
+    Options o = {.fps=30,.stats_brightness=.9,.palette=4,.mode=1,.speed=1,.density=.95,.interval=8,.scene_interval=24,.mantra_interval=120,
                  .palette_auto=true,.mode_auto=true,
                  .seed=(unsigned)seed_time.tv_sec ^ (unsigned)seed_time.tv_nsec ^ ((unsigned)getpid()*0x9e3779b9u)};
     int parsed = parse(argc,argv,&o);
