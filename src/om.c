@@ -1181,8 +1181,10 @@ static void draw_stats(Canvas *c,const Options *o,const Metrics *m,
     int count=0;
     if (m->valid[MET_CPU]) metric_format(m,MET_CPU,lines[count++],sizeof lines[0]);
     if (m->valid[MET_RAM]) metric_format(m,MET_RAM,lines[count++],sizeof lines[0]);
-    if (count<3 && c->height>=8) {
-        const int extras[]={MET_TEMP,MET_LOAD,MET_BAT,MET_RX,MET_TX,MET_UPTIME,MET_CLOCK};
+    if (m->valid[MET_BAT]) {
+        metric_format(m,MET_BAT,lines[count++],sizeof lines[0]);
+    } else if (count<3 && c->height>=8) {
+        const int extras[]={MET_LOAD,MET_RX,MET_TX,MET_UPTIME,MET_CLOCK};
         if (!c->stats_selected || c->stats_event!=event) {
             c->stats_selected=false;
             for (unsigned j=0;j<sizeof extras/sizeof extras[0];j++) {
