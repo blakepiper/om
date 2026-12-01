@@ -103,7 +103,7 @@ class VisualizerTests(unittest.TestCase):
         self.assertIn(b"\x1b[?1049l", terminal.output)
 
     def test_launcher_builds_and_renders_mantra(self):
-        t = self.terminal("--seed", "42", launcher=True)
+        t = self.terminal("--seed", "42", "--no-stats", launcher=True)
         deadline = time.monotonic()+45
         while b"\x1b[?1049h" not in t.output and time.monotonic() < deadline:
             t.collect(.1)
@@ -146,8 +146,8 @@ class VisualizerTests(unittest.TestCase):
                            "word positions did not move through the screen")
         self.assert_clean(t)
 
-    def test_stats_opt_in_and_toggle(self):
-        t = self.terminal("--stats", "--seed", "42", "--fps", "20",
+    def test_stats_default_and_toggle(self):
+        t = self.terminal("--seed", "42", "--fps", "20", launcher=not CUSTOM_BINARY,
                           background=b"\x1b]11;rgb:0000/0000/0000\x1b\\")
         t.collect(3.2)
         frames = re.findall(rb"\x1b\[\?2026h(.*?)\x1b\[\?2026l", t.output, re.S)
@@ -176,6 +176,10 @@ class VisualizerTests(unittest.TestCase):
         self.assertGreater(len(cpu | ram), 2, "stats are stationary")
         t.send(b"s")
         t.collect(.2)
+        after_toggle = len(t.output)
+        t.collect(.2)
+        self.assertIn(b"\x1b[?2026h", t.output[after_toggle:])
+        self.assertNotIn(b"\x1b[1;38;2;", t.output[after_toggle:])
         self.assert_clean(t)
 
     def test_resize_including_tiny_terminals(self):
@@ -204,7 +208,7 @@ class VisualizerTests(unittest.TestCase):
         self.assert_clean(t)
 
     def test_unattended_palette_and_motion_cycles(self):
-        t = self.terminal("--interval", "5", "--scene-interval", "10", "--fps", "10")
+        t = self.terminal("--interval", "5", "--scene-interval", "10", "--fps", "10", "--no-stats")
         t.collect(10.5)
         visible = re.sub(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]", b"", t.output)
         self.assertTrue(all(ord(char)>127 or char.isspace() for char in visible.decode()),

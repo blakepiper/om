@@ -169,14 +169,16 @@ if your terminal supports it but does not advertise it.
 ## System monitoring and resource usage
 
 ```sh
-./om --stats
-./om --stats --stats-brightness 0.4 --fps 20
+./om
+./om --stats-brightness 0.4 --fps 20
+./om --no-stats
 ./om --fps 60
 ```
 
-Optional drifting, fading statistics show CPU and RAM together in a bright,
-borderless cluster within the first couple of seconds. Battery percentage is
-always shown when available; on systems without a battery, a third line rotates
+By default, drifting statistics show CPU and RAM together in a bright,
+borderless cluster within the first couple of seconds. Use `--no-stats` to
+start without metrics or press `s` to toggle them during a session. Battery
+percentage is always shown when available; on systems without a battery, a third line rotates
 through load, network RX/TX, uptime and local time. Temperature is not shown
 in the default stats view. The cluster moves and fades between events and
 yields during large mantra gatherings. Default metric brightness is 0.9. Missing sensors are skipped. Network totals sum non-loopback

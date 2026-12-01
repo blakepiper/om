@@ -1426,7 +1426,8 @@ static void usage(FILE *out) {
           "  --scene-interval N  seconds per seamless morph, 10..3600 (default: 24)\n"
           "  --mantra-interval N  seconds between large mantra formations, 32..3600 (default: 120)\n"
           "  --no-mantra       disable the large mantra gatherings\n"
-          "  --stats           show moving system metrics\n"
+          "  --stats           show moving system metrics (default)\n"
+          "  --no-stats        hide moving system metrics\n"
           "  --stats-brightness N  maximum metric light, 0.1..1 (default: 0.9)\n"
           "  --color MODE      auto, truecolor, 256 (default: auto)\n"
           "  --ascii           use Latin words instead of Devanagari\n"
@@ -1523,7 +1524,7 @@ int main(int argc, char **argv) {
     struct timespec seed_time;
     clock_gettime(CLOCK_REALTIME,&seed_time);
     Options o = {.fps=30,.stats_brightness=.9,.palette=4,.mode=1,.speed=1,.density=.95,.interval=8,.scene_interval=24,.mantra_interval=120,
-                 .palette_auto=true,.mode_auto=true,
+                 .palette_auto=true,.mode_auto=true,.stats=true,
                  .seed=(unsigned)seed_time.tv_sec ^ (unsigned)seed_time.tv_nsec ^ ((unsigned)getpid()*0x9e3779b9u)};
     int parsed = parse(argc,argv,&o);
     if (parsed) return parsed < 0 ? 2 : 0;
