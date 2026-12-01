@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <glob.h>
@@ -26,11 +27,23 @@ static bool cpu_delta(uint64_t total,uint64_t idle,uint64_t old_total,
     if (total<=old_total || idle<old_idle || idle-old_idle>total-old_total) return false;
     *v=100.0*(1.0-(double)(idle-old_idle)/(double)(total-old_total)); return true;
 }
+static bool parse_u64(const char *s,const char **next,uint64_t *out) {
+    char *end;
+    unsigned long long val=strtoull(s,&end,10);
+    if (end==s) return false;
+    *out=(uint64_t)val;
+    if (next) *next=end;
+    return true;
+}
 static bool memory_percent(FILE *f,double *v) {
-    char line[256]; unsigned long long total=0,available=0; bool found=false;
+    char line[256]; uint64_t total=0,available=0; bool have_total=false,found=false;
     while (fgets(line,sizeof line,f)) {
-        if (sscanf(line,"MemTotal: %llu",&total)==1) continue;
-        if (sscanf(line,"MemAvailable: %llu",&available)==1) found=true;
+        if (!have_total && !strncmp(line,"MemTotal:",9)) {
+            if (parse_u64(line+9,NULL,&total)) have_total=true;
+        } else if (!found && !strncmp(line,"MemAvailable:",13)) {
+            if (parse_u64(line+13,NULL,&available)) found=true;
+        }
+        if (have_total && found) break;
     }
     if (!total || !found || available>total) return false;
     *v=100.0*(double)(total-available)/(double)total; return true;
@@ -42,10 +55,13 @@ static bool net_counters(FILE *f,uint64_t *rx,uint64_t *tx) {
         *colon=0; char *name=line+strspn(line," \t");
         char *end=colon; while(end>name && (end[-1]==' ' || end[-1]=='\t')) *--end=0;
         if (!strcmp(name,"lo")) continue;
-        unsigned long long a[9];
-        if (sscanf(colon+1,"%llu %llu %llu %llu %llu %llu %llu %llu %llu",
-                   a,a+1,a+2,a+3,a+4,a+5,a+6,a+7,a+8)!=9) continue;
-        *rx+=a[0]; *tx+=a[8]; found=true;
+        const char *p=colon+1; uint64_t rx_bytes=0,tx_bytes=0,val=0; bool ok=true;
+        for (int i=0;i<9;i++) {
+            if (!parse_u64(p,&p,&val)) { ok=false; break; }
+            if (i==0) rx_bytes=val; else if (i==8) tx_bytes=val;
+        }
+        if (!ok) continue;
+        *rx+=rx_bytes; *tx+=tx_bytes; found=true;
     }
     return found;
 }

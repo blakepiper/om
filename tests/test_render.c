@@ -24,6 +24,21 @@ int main(void) {
     assert(!strstr(buf,"\033[1;9H")); /* unchanged remote glyph */
     assert(!strstr(buf,"\033[2K")); /* no full-row repaint */
     assert(!memcmp(old,frame,sizeof old));
+    for (int x=0;x<12;x++) old[x]=frame[x]=(Tile){.glyph=-1};
+    frame[0]=(Tile){.glyph=GLYPH_ASCII_BASE+'A',.rgb=0x808080};
+    frame[1]=(Tile){.glyph=GLYPH_ASCII_BASE+'B',.rgb=0x808080};
+    old[4]=(Tile){.glyph=GLYPH_ASCII_BASE+'X',.rgb=0x808080};
+    frame[4]=(Tile){.glyph=GLYPH_ASCII_BASE+'C',.rgb=0x808080};
+    frame[7]=(Tile){.glyph=GLYPH_ASCII_BASE+'D',.rgb=0x808080,.bold=true};
+    out=tmpfile(); assert(out);
+    saved=dup(STDOUT_FILENO); assert(saved>=0);
+    assert(dup2(fileno(out),STDOUT_FILENO)>=0);
+    publish_frame(&c,&o,devanagari);
+    fflush(stdout); assert(dup2(saved,STDOUT_FILENO)>=0); close(saved);
+    rewind(out); memset(buf,0,sizeof buf); fread(buf,1,sizeof buf-1,out); fclose(out);
+    assert(!strcmp(buf,"\033[1;1H\033[22;38;2;128;128;128mAB"
+                       "\033[1;5H\033[0;49m\033[1X\033[22;38;2;128;128;128mC"
+                       "\033[1;8H\033[1;38;2;128;128;128mD"));
     /* Quantized colors never cross the known background in either direction. */
     background_known=true; terminal_background=(Color){48,24,60};
     assert(display_color(0x30183c)==0x30183c);

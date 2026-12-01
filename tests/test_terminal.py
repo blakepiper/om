@@ -151,9 +151,22 @@ class VisualizerTests(unittest.TestCase):
                           background=b"\x1b]11;rgb:0000/0000/0000\x1b\\")
         t.collect(3.2)
         frames = re.findall(rb"\x1b\[\?2026h(.*?)\x1b\[\?2026l", t.output, re.S)
-        placement = re.compile(rb"\x1b\[(\d+);(\d+)H\x1b\[1;38;2;\d+;\d+;\d+m([A-Z])")
+        commands = re.compile(rb"\x1b\[([0-9;]*)([HmX])|([ -~]+)")
         def label_positions(frame, label):
-            cells = {(int(y), int(x)): ch for y,x,ch in placement.findall(frame)}
+            cells = {}
+            y = x = 1
+            bold = False
+            for params, command, text in commands.findall(frame):
+                if command == b"H":
+                    y, x = map(int, params.split(b";"))
+                elif command == b"m":
+                    style = params.split(b";", 1)[0]
+                    if style in (b"0", b"1", b"22"):
+                        bold = style == b"1"
+                elif text:
+                    if bold:
+                        cells.update({(y,x+i): bytes([ch]) for i,ch in enumerate(text)})
+                    x += len(text)
             return {(y,x) for (y,x) in cells
                     if all(cells.get((y,x+i)) == bytes([ch]) for i,ch in enumerate(label))}
         cpu = set().union(*(label_positions(frame, b"CPU") for frame in frames))

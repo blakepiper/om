@@ -23,6 +23,7 @@
 #define PI 3.14159265358979323846
 #define SLOT 6
 #define PALETTE_COUNT 9
+#define RAINBOW_PALETTE (PALETTE_COUNT - 1)
 #define MODE_COUNT 11
 
 typedef struct { double r, g, b; } Color;
@@ -280,7 +281,7 @@ static bool resize_canvas(Canvas *c) {
     return true;
 }
 static Color palette_color(int p, double phase) {
-    if (!strcmp(palettes[p].name,"rainbow")) {
+    if (p == RAINBOW_PALETTE) {
         /* A closed spectrum: red -> gold -> green -> cyan -> violet -> red. */
         double hue = mod(phase,1)*6;
         double rising = hue-floor(hue), falling = 1-rising;
@@ -325,27 +326,29 @@ static uint32_t color_at(int previous, int current, double fade, double phase,
     unsigned bb = (unsigned)clamp(round(blue), 0, 255);
     return (rr << 16) | (gg << 8) | bb;
 }
-static void set_color(uint32_t rgb, bool bold, int depth) {
+static unsigned xterm_color(uint32_t rgb) {
     int r = (int)(rgb >> 16), g = (int)((rgb >> 8) & 255), b = (int)(rgb & 255);
-    if (depth == 256) {
-        /* Pick the nearer of the xterm cube and its grayscale ramp. */
-        static const int level[] = {0,95,135,175,215,255};
-        int channels[] = {r,g,b}, indices[3], cube_error = 0;
-        for (int c = 0; c < 3; ++c) {
-            int best = 0;
-            for (int i = 1; i < 6; ++i)
-                if (abs(channels[c]-level[i]) < abs(channels[c]-level[best])) best = i;
-            indices[c] = best;
-            int d = channels[c] - level[best];
-            cube_error += d*d;
-        }
-        int gray = (int)clamp(round(((r+g+b)/3.0 - 8)/10), 0, 23);
-        int value = 8 + gray*10;
-        int gray_error = (r-value)*(r-value) + (g-value)*(g-value) + (b-value)*(b-value);
-        int index = gray_error < cube_error ? 232 + gray :
-            16 + indices[0]*36 + indices[1]*6 + indices[2];
-        printf("\033[%d;38;5;%dm", bold ? 1 : 22, index);
-    } else printf("\033[%d;38;2;%d;%d;%dm", bold ? 1 : 22, r,g,b);
+    static const int level[] = {0,95,135,175,215,255};
+    int channels[] = {r,g,b}, index = 0, cube_error = 0;
+    for (int c = 0; c < 3; ++c) {
+        int v = channels[c];
+        /* Midpoint ties go to the lower cube level. */
+        int best = v <= 47 ? 0 : 1 + (v > 115) + (v > 155) + (v > 195) + (v > 235);
+        int d = v-level[best];
+        index = index*6+best;
+        cube_error += d*d;
+    }
+    int gray = (r+g+b-9)/30;
+    if (gray < 0) gray = 0;
+    if (gray > 23) gray = 23;
+    int value = 8+gray*10;
+    int gray_error = (r-value)*(r-value) + (g-value)*(g-value) + (b-value)*(b-value);
+    return gray_error < cube_error ? 232+gray : 16+index;
+}
+static void set_color(uint32_t color, bool bold, int depth) {
+    if (depth == 256) printf("\033[%d;38;5;%um", bold ? 1 : 22, color);
+    else printf("\033[%d;38;2;%u;%u;%um", bold ? 1 : 22,
+                color >> 16,(color >> 8) & 255,color & 255);
 }
 /* Words retain their identity as they travel. Only the final projection lands
    on terminal cells; positions and trajectories remain continuous. */
@@ -353,25 +356,30 @@ static void word(Canvas *c, const Options *o, double x, double y, int glyph,
                  double light, double t, int from, double fade, double highlight) {
     const int dev_width[] = {1,2,3,1}, ascii_width[] = {2,4,5,3};
     int width = o->ascii ? ascii_width[glyph] : dev_width[glyph];
+    if (light < .025 || x < -.5 || x >= c->width-width-.5 || y < -1 || y >= c->height)
+        return;
     int col = (int)lround(x), row = (int)floor(y);
-    if (col < 0 || col+width >= c->width || y < -1 || y >= c->height) return;
+    if (col < 0) return;
     /* Fade at the edges instead of popping when a path wraps offscreen. */
     light *= smooth(x/4)*smooth((c->width-width-1-x)/4);
-    double phase = .56 + .09*sin(x*3/fmax(c->width,1) + y*2.4/c->height - t*.35);
-    if (!o->palette_auto && !strcmp(palettes[o->palette].name,"rainbow"))
-        phase = x/fmax(c->width,1) + y*.3/c->height - t*.125;
-    double fraction = y-floor(y);
+    if (light < .025) return;
+    double fraction = y-row, phase = 0;
+    bool have_phase = false;
     for (int dy = 0; dy < 2; ++dy) {
         int r = row+dy;
         if (r < 0 || r >= c->height) continue;
-        double weight = pow(dy ? fraction : 1-fraction,.7);
-        double intensity = light*weight;
-        if (intensity < .025) continue;
         Tile *slot = &c->frame[r*c->width+col];
-        bool free_space = true;
-        for (int k = 0; k < width; ++k)
-            if (slot[k].glyph != -1) free_space = false;
-        if (!free_space) continue;
+        int k = 0;
+        while (k < width && slot[k].glyph == -1) ++k;
+        if (k < width) continue;
+        double intensity = light*pow(dy ? fraction : 1-fraction,.7);
+        if (intensity < .025) continue;
+        if (!have_phase) {
+            phase = !o->palette_auto && o->palette == RAINBOW_PALETTE
+                  ? x/c->width + y*.3/c->height - t*.125
+                  : .56 + .09*sin(x*3/c->width + y*2.4/c->height - t*.35);
+            have_phase = true;
+        }
         slot[0] = (Tile){.rgb=color_at(from,o->palette,fade,phase,intensity,highlight),.glyph=glyph};
         for (int k = 1; k < width; ++k) slot[k].glyph = -3;
     }
@@ -777,24 +785,29 @@ static void large_word(Canvas *c, const Options *o, double x, double y, int glyp
     if (alpha < .02 || light*alpha < .025) return;
     double height = size, width = height*2*mask->width/mask->height;
     double left = x-width*.5, top = y-height*.5;
+    double right = fmin(c->width-1,left+width), bottom = fmin(c->height,top+height);
+    int first_col = (int)fmax(0,floor(left)), first_row = (int)fmax(0,floor(top));
+    if (first_col >= right || first_row >= bottom) return;
     light *= alpha*smooth((left+width)/4)*smooth((c->width-left)/4);
     double phase = .56+.09*sin(x*3/c->width+y*2.4/c->height-t*.35);
-    if (!o->palette_auto && !strcmp(palettes[o->palette].name,"rainbow"))
+    if (!o->palette_auto && o->palette == RAINBOW_PALETTE)
         phase = x/c->width+y*.3/c->height-t*.125;
     uint32_t rgb = color_at(from,o->palette,fade,phase,light,0);
     const int dots[4][2] = {{0,3},{1,4},{2,5},{6,7}};
-    for (int row = (int)fmax(0,floor(top)); row < fmin(c->height,top+height); ++row) {
-        for (int col = (int)fmax(0,floor(left)); col < fmin(c->width-1,left+width); ++col) {
+    for (int row = first_row; row < bottom; ++row) {
+        int my[4];
+        for (int dy = 0; dy < 4; ++dy)
+            my[dy] = (int)floor((row-top+(dy+.5)/4)*mask->height/height);
+        for (int col = first_col; col < right; ++col) {
             Tile *tile = &c->frame[row*c->width+col];
             if (tile->glyph != -1) continue;
             unsigned pattern = 0;
-            for (int dy = 0; dy < 4; ++dy) {
-                for (int dx = 0; dx < 2; ++dx) {
-                    int mx = (int)floor((col-left+(dx+.5)/2)*mask->width/width);
-                    int my = (int)floor((row-top+(dy+.5)/4)*mask->height/height);
-                    if (mx >= 0 && mx < mask->width && my >= 0 && my < mask->height
-                        && mask_ink(mask,mx,my)) pattern |= 1u << dots[dy][dx];
-                }
+            for (int dx = 0; dx < 2; ++dx) {
+                int mx = (int)floor((col-left+(dx+.5)/2)*mask->width/width);
+                if (mx < 0 || mx >= mask->width) continue;
+                for (int dy = 0; dy < 4; ++dy)
+                    if (my[dy] >= 0 && my[dy] < mask->height && mask_ink(mask,mx,my[dy]))
+                        pattern |= 1u << dots[dy][dx];
             }
             if (pattern) *tile = (Tile){.glyph=4+(int)pattern,.rgb=rgb};
         }
@@ -1082,36 +1095,52 @@ static void mantra_fragment(Canvas *c, const Options *o, int id, Flow position,
     double width = c->mantra_patch_width*scale;
     double height = c->mantra_patch_height*scale;
     double source_x = target.x-c->mantra_left, source_y = target.y-c->mantra_top;
-    for (int y = (int)floor(top); y < top+height; ++y) {
-        for (int x = (int)floor(left); x < left+width; ++x) {
-            if (x < 0 || x >= c->width-1 || y < 0 || y >= c->height) continue;
+    const MantraMask *mask = c->mantra_mask;
+    double right = left+width, bottom = top+height;
+    int first_x = (int)fmax(0,floor(left)), first_y = (int)fmax(0,floor(top));
+    double last_x = fmin(c->width-1,right), last_y = fmin(c->height,bottom);
+    for (int y = first_y; y < last_y; ++y) {
+        int my[2][3];
+        bool owns_y[2];
+        for (int dy = 0; dy < 2; ++dy) {
+            double center = y+(dy+.5)/2;
+            owns_y[dy] = center >= top && center < bottom;
+            if (!owns_y[dy]) continue;
+            for (int sy = 0; sy < 3; ++sy) {
+                double py = source_y+(y-top+(dy+(sy+.5)/3)/2)/scale;
+                my[dy][sy] = (int)floor(py*mask->height/c->mantra_height);
+            }
+        }
+        if (!owns_y[0] && !owns_y[1]) continue;
+        for (int x = first_x; x < last_x; ++x) {
             Tile *tile = &c->frame[y*c->width+x];
             if (tile->glyph != -1 && tile->glyph < 260) continue;
             unsigned pattern = 0;
-            for (int dy = 0; dy < 2; ++dy) {
-                for (int dx = 0; dx < 2; ++dx) {
-                    double center_x = x+(dx+.5)/2, center_y = y+(dy+.5)/2;
-                    /* Ownership at quadrant centers lets adjacent pieces join
-                       without seams or double-painting shared edge samples. */
-                    if (center_x < left || center_x >= left+width ||
-                        center_y < top || center_y >= top+height) continue;
+            for (int dx = 0; dx < 2; ++dx) {
+                double center = x+(dx+.5)/2;
+                /* Adjacent pieces own distinct quadrant centers. */
+                if (center < left || center >= right) continue;
+                int mx[3];
+                for (int sx = 0; sx < 3; ++sx) {
+                    double px = source_x+(x-left+(dx+(sx+.5)/3)/2)/scale;
+                    mx[sx] = (int)floor(px*mask->width/c->mantra_width);
+                }
+                for (int dy = 0; dy < 2; ++dy) {
+                    if (!owns_y[dy]) continue;
                     int ink = 0;
                     for (int sy = 0; sy < 3; ++sy) {
-                        for (int sx = 0; sx < 3; ++sx) {
-                            double px = source_x+(x-left+(dx+(sx+.5)/3)/2)/scale;
-                            double py = source_y+(y-top+(dy+(sy+.5)/3)/2)/scale;
-                            int mx = (int)floor(px*c->mantra_mask->width/c->mantra_width);
-                            int my = (int)floor(py*c->mantra_mask->height/c->mantra_height);
-                            if (mx >= 0 && mx < c->mantra_mask->width && my >= 0 && my < c->mantra_mask->height)
-                                ink += mask_ink(c->mantra_mask,mx,my);
-                        }
+                        int row = my[dy][sy];
+                        if (row < 0 || row >= mask->height) continue;
+                        for (int sx = 0; sx < 3; ++sx)
+                            if (mx[sx] >= 0 && mx[sx] < mask->width)
+                                ink += mask_ink(mask,mx[sx],row);
                     }
                     if (ink >= 3) pattern |= 1u << (dy*2+dx);
                 }
             }
             if (!pattern) continue;
             double phase = .56+.09*sin(x*3.0/c->width+y*2.4/c->height-t*.35);
-            if (!o->palette_auto && !strcmp(palettes[o->palette].name,"rainbow"))
+            if (!o->palette_auto && o->palette == RAINBOW_PALETTE)
                 phase = x/(double)c->width+y*.3/c->height-t*.125;
             uint32_t rgb = color_at(from,o->palette,fade,phase,position.light*gather,.8*gather);
             if (tile->glyph >= 260 && tile->glyph <= 275) {
@@ -1248,7 +1277,11 @@ static bool tile_changed(const Tile *a,const Tile *b) {
 /* Update only dirty runs, expanding to both old and new word boundaries.
    Erase a run only if glyph ownership changed, not for a color-only update. */
 static void publish_frame(Canvas *c,const Options *o,const char **words) {
+    /* Track rendition across cursor moves. An erase resets it to defaults. */
+    uint32_t last_color = UINT32_MAX;
+    bool last_bold = false;
     for (int y=0;y<c->height;y++) {
+        int cursor = -1;
         Tile *old=c->previous+y*c->width,*row=c->frame+y*c->width;
         /* Tiny shade changes are visually negligible but force terminal work. */
         for (int x=0;x<c->width;x++)
@@ -1264,12 +1297,24 @@ static void publish_frame(Canvas *c,const Options *o,const char **words) {
                 if (old[k].glyph==-2 || (old[k].glyph>=0 && old[k].glyph!=row[k].glyph) ||
                     (old[k].glyph==-3 && row[k].glyph!=-3)) { erase=true; break; }
             }
-            if (erase) printf("\033[%d;%dH\033[0;49m\033[%dX",y+1,first+1,last-first);
+            if (erase) {
+                printf("\033[%d;%dH\033[0;49m\033[%dX",y+1,first+1,last-first);
+                last_color = UINT32_MAX;
+                cursor = first;
+            }
             for (int k=first;k<last;k++) {
                 if (row[k].glyph<0 || (!erase && !tile_changed(old+k,row+k))) continue;
-                printf("\033[%d;%dH",y+1,k+1);
-                set_color(row[k].rgb,row[k].bold,o->color);
-                draw_glyph(row[k].glyph,words);
+                if (cursor != k) printf("\033[%d;%dH",y+1,k+1);
+                uint32_t color = o->color == 256 ? xterm_color(row[k].rgb) : row[k].rgb;
+                if (last_color != color || last_bold != row[k].bold) {
+                    set_color(color,row[k].bold,o->color);
+                    last_color = color;
+                    last_bold = row[k].bold;
+                }
+                int glyph = row[k].glyph;
+                draw_glyph(glyph,words);
+                /* Only rely on cursor advance for known single-width ASCII. */
+                cursor = glyph >= GLYPH_ASCII_BASE+32 && glyph <= GLYPH_ASCII_BASE+126 ? k+1 : -1;
             }
             x=last;
         }
@@ -1284,10 +1329,9 @@ static void draw_with_metrics(Canvas *c, const Options *o, double t, int from, d
     for (int i = 0; i < c->width*c->height; ++i)
         c->frame[i] = (Tile){.glyph=-1};
     for (int layer = 0; layer < 2; ++layer) {
-        for (int id = 0; id < c->particle_count; ++id) {
-            /* Keep draw priority stable even outside gatherings. */
-            bool behind = background_particle(id);
-            if (behind != (layer == 1)) continue;
+        /* Keep draw priority stable even outside gatherings. */
+        for (int id = layer; id < c->particle_count; id += 2) {
+            bool behind = layer == 1;
             bool background = c->mantra_stage && behind;
             int column = id%c->particle_columns, row = id/c->particle_columns;
             bool visible = included(row,column,o->density);
@@ -1335,9 +1379,15 @@ static void draw_with_metrics(Canvas *c, const Options *o, double t, int from, d
     }
     if (galaxy > 0) {
         double rx = fmax(3,c->width*.055), ry = fmax(1.5,c->height*.055);
-        for (int y = 0; y < c->height; ++y)
-            for (int x = 0; x < c->width; ++x) {
-                double distance = hypot((x+.5-c->width*.5)/rx,(y+.5-c->height*.5)/ry);
+        /* Outside this rectangle the aperture is zero. */
+        double cx = c->width*.5, cy = c->height*.5;
+        int left = (int)fmax(0,floor(cx-1.2*rx));
+        int right = (int)fmin(c->width,ceil(cx+1.2*rx));
+        int top = (int)fmax(0,floor(cy-1.2*ry));
+        int bottom = (int)fmin(c->height,ceil(cy+1.2*ry));
+        for (int y = top; y < bottom; ++y)
+            for (int x = left; x < right; ++x) {
+                double distance = hypot((x+.5-cx)/rx,(y+.5-cy)/ry);
                 double aperture = galaxy*smooth((1.2-distance)/.2);
                 if (aperture > variation(0,(unsigned)(y*c->width+x)+960000))
                     c->frame[y*c->width+x] = (Tile){.glyph=-1};
